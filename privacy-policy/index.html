@@ -1430,7 +1430,9 @@
 main{max-width:944px;padding:24px 32px 36px;margin:auto}.document-intro{padding-bottom:20px}.subtitle{font-size:15px;color:#59616a;margin:0 0 18px}.draft-note{font-size:13px;color:#59616a;border-left:2px solid var(--accent);padding-left:12px;margin:0 0 24px}.toc{background:rgba(255,255,255,.62);border:1px solid #cbd0d2;padding:26px 30px;margin:16px 0 42px}.toc-title{font:400 22px/1.5 var(--serif);margin:0 0 12px;letter-spacing:.06em}.toc ol{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:30px;list-style:none;padding:0;margin:0}.toc li{margin:0;border-bottom:1px solid rgba(28,32,35,.12)}.toc a{display:block;padding:9px 0;font-size:14px;text-decoration:none}.toc a:hover{color:#a51c24}.policy-section{border-top:1px solid rgba(28,32,35,.19);padding:30px 0 24px}.policy-section h2{position:relative;padding-left:19px;font:400 clamp(20px,2.2vw,26px)/1.55 var(--serif);letter-spacing:.045em;margin:0 0 19px}.policy-section h2::before{content:"";position:absolute;left:0;top:.73em;width:9px;height:2px;background:var(--accent)}main p{margin:0 0 16px}main ul{padding-left:1.5em;margin:10px 0 18px}main li{margin:5px 0}.info{margin-top:36px;padding:25px 30px;background:rgba(255,255,255,.65);border:1px solid #cbd0d2}.info strong{display:block;font:400 20px/1.6 var(--serif);margin-bottom:12px}.info p{margin:0}.dates{color:#59616a;font-size:13px;margin:24px 0}.back{margin-top:40px;padding-top:28px;border-top:1px solid #cbd0d2;display:flex;gap:16px;flex-wrap:wrap}.back a{border:1px solid #24313a;text-decoration:none;padding:12px 22px;font:400 15px/1.5 var(--serif);letter-spacing:.07em}.back a:hover{background:#182833;color:#fff}
 
 :root{--paper:#f5f3ef}
-html{scroll-padding-top:105px}body{padding-top:82px;background:var(--paper)}
+/* Apply anchor offset only to document sections, never to the root viewport used by the native dialog. */
+.policy-section{scroll-margin-top:105px}
+body{padding-top:82px;background:var(--paper)}
 .site-header,.site-header.scrolled{background:#101b24}
 .policy-hero .hero-inner{width:auto;height:auto}
 main{font:16px/1.95 var(--sans);overflow-wrap:anywhere}
@@ -1438,7 +1440,12 @@ main .subtitle{margin:0 0 18px}main .draft-note{margin:0 0 24px}main .dates{marg
 main a{text-decoration:underline;text-underline-offset:4px}main .toc a{text-decoration:none}
 .policy-contact{display:inline-block;position:relative;text-decoration:underline!important;text-underline-offset:4px;cursor:pointer}
 .policy-contact.is-activating{color:var(--accent)}
-body:has(.contact-dialog[open]){overflow:hidden}
+/* Match the working homepage: do not change root scrolling when showModal() opens.
+   The native modal keeps the rest of the document inert. Clear the identity
+   transform after opening to avoid retaining a transformed input coordinate space. */
+.contact-dialog.is-open{transform:none;will-change:auto}
+.contact-dialog[open]::backdrop{touch-action:none}
+@media(max-width:760px){.policy-section{scroll-margin-top:105px}}
 @media(max-width:760px){body{padding-top:72px}.policy-hero{padding:28px 20px 30px}.eyebrow{margin-bottom:16px;font-size:11px}.policy-hero h1{font-size:clamp(26px,7vw,38px);letter-spacing:.035em}main{padding:18px 20px 28px;font-size:15px}.toc{padding:20px}.toc ol{grid-template-columns:1fr}.policy-section{padding:26px 0 18px}.info{padding:20px}}
 @media print{body{padding:0;background:white;color:black}.site-header,.site-footer,.policy-hero,.toc,.contact-dialog{display:none}main{max-width:none;padding:0}.policy-section h2{break-after:avoid}}
 </style><script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script></head><body><header class="site-header" id="top">
