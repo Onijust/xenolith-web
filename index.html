@@ -1451,19 +1451,16 @@
 /* Footer policy links: centered on desktop, second row on mobile. */
 .site-footer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
 }
 .footer-copyright { justify-self: start; white-space: nowrap; }
 .site-footer .footer-top { justify-self: end; white-space: nowrap; }
 .footer-policies {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: clamp(18px, 3vw, 40px);
+  display: contents;
   letter-spacing: .06em;
 }
-.footer-policies a { position: relative; white-space: nowrap; }
+.footer-policies a { position: relative; white-space: nowrap; justify-self: center; letter-spacing: .06em; }
 .footer-policies a::after {
   content: ""; position: absolute; left: 0; right: 100%; bottom: -6px;
   height: 2px; background: var(--accent); transition: right .42s var(--ease-out);
@@ -1577,8 +1574,8 @@
   <footer class="site-footer">
     <span class="footer-copyright">© <span id="year"></span> Xenolith</span>
     <nav class="footer-policies" aria-label="サイトポリシー関連">
-      <a href="/privacy-policy/">プライバシーポリシー</a>
-      <a href="/terms/">サイトポリシー</a>
+      <a href="/privacy-policy/index.html">プライバシーポリシー</a>
+      <a href="/terms/index.html">サイトポリシー</a>
     </nav>
     <a class="footer-top" href="#home"><span>BACK TO TOP</span><span aria-hidden="true">↑</span></a>
   </footer>
