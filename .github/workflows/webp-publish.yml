@@ -1,0 +1,116 @@
+name: Publish approved WebP and verify production
+on:
+  push:
+    paths:
+      - '.github/workflows/webp-publish.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: webp-optimization-preview
+          run-id: 47456644995
+          github-token: ${{ github.token }}
+          path: approved
+      - name: Validate and publish only approved images
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, shutil
+          expected={'projects.webp':258222,'hero-desktop.webp':319198,'hero-mobile.webp':197538,'contact.webp':100894,'works.webp':82270,'about.webp':70904}
+          for name,size in expected.items():
+              target=Path('assets')/name
+              old=Path('approved/original')/name
+              new=Path('approved/optimized')/name
+              assert target.read_bytes()==old.read_bytes(), f'Original changed: {name}'
+              assert new.stat().st_size==size, f'Unexpected candidate size: {name}'
+              data=new.read_bytes()
+              assert data[:4]==b'RIFF' and data[8:12]==b'WEBP'
+              print(name, len(data), hashlib.sha256(data).hexdigest())
+          for name in expected:
+              shutil.copyfile(Path('approved/optimized')/name,Path('assets')/name)
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add assets/projects.webp assets/hero-desktop.webp assets/hero-mobile.webp assets/contact.webp assets/works.webp assets/about.webp
+          git commit -m "Apply approved WebP optimization to six production images"
+          git push origin HEAD:main
+          echo "Published commit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          git rev-parse HEAD
+      - name: Verify production asset bytes
+        run: |
+          python - <<'PY'
+          import urllib.request, pathlib, time, hashlib
+          names=['projects.webp','hero-desktop.webp','hero-mobile.webp','contact.webp','works.webp','about.webp']
+          for attempt in range(24):
+              failures=[]
+              for name in names:
+                  local=(pathlib.Path('assets')/name).read_bytes()
+                  try:
+                      req=urllib.request.Request('https://xenolith.jp/assets/'+name+'?verify='+hashlib.sha256(local).hexdigest()[:16],headers={'User-Agent':'Mozilla/5.0','Cache-Control':'no-cache'})
+                      with urllib.request.urlopen(req,timeout=15) as resp:
+                          data=resp.read()
+                      if data!=local: failures.append(name)
+                  except Exception as e: failures.append(name+': '+str(e))
+              print('Attempt',attempt+1,'pending:',failures,flush=True)
+              if not failures: break
+              time.sleep(15)
+          else: raise SystemExit('Production asset verification failed')
+          print('All six production asset bytes match approved files')
+          PY
+      - name: Install browser and audit tools
+        run: |
+          npm install --no-save playwright lighthouse
+          npx playwright install --with-deps chromium
+      - name: Desktop and mobile smoke test
+        run: |
+          mkdir -p verification
+          node --input-type=module <<'JS'
+          import {chromium,devices} from 'playwright';
+          import fs from 'node:fs';
+          const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+          const results=[];
+          for(const [name,options] of [['desktop',{viewport:{width:1440,height:900}}],['mobile',devices['iPhone 13']]]){
+            const page=await browser.newPage(options);
+            const errors=[];
+            page.on('pageerror',e=>errors.push(e.message));
+            page.on('response',r=>{if(r.status()>=400&&r.url().includes('xenolith.jp'))errors.push(r.status()+' '+r.url())});
+            const r=await page.goto('https://xenolith.jp/',{waitUntil:'networkidle',timeout:60000});
+            await page.evaluate(async()=>{for(let y=0;y<document.body.scrollHeight;y+=600){window.scrollTo(0,y);await new Promise(r=>setTimeout(r,100));}window.scrollTo(0,0);});
+            await page.screenshot({path:'verification/'+name+'.png',fullPage:true});
+            const details=await page.evaluate(()=>({title:document.title,width:innerWidth,scrollWidth:document.documentElement.scrollWidth,brokenImages:[...document.images].filter(i=>!i.complete||i.naturalWidth===0).map(i=>i.src)}));
+            results.push({name,status:r.status(),errors,...details});
+            await page.close();
+          }
+          await browser.close();
+          fs.writeFileSync('verification/smoke.json',JSON.stringify(results,null,2));
+          console.log(JSON.stringify(results));
+          if(results.some(r=>r.status!==200||r.errors.length||r.brokenImages.length||r.scrollWidth>r.width+1))process.exitCode=1;
+          JS
+      - name: Lighthouse performance
+        if: always()
+        run: |
+          mkdir -p verification
+          npx lighthouse https://xenolith.jp/ --only-categories=performance,seo --chrome-flags="--headless --no-sandbox" --output=json --output-path=verification/mobile-lighthouse.json --quiet
+          npx lighthouse https://xenolith.jp/ --preset=desktop --only-categories=performance,seo --chrome-flags="--headless --no-sandbox" --output=json --output-path=verification/desktop-lighthouse.json --quiet
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          for(const name of ['mobile','desktop']){
+            const r=JSON.parse(fs.readFileSync('verification/'+name+'-lighthouse.json','utf8'));
+            const metrics={mode:name,performance:r.categories.performance.score*100,seo:r.categories.seo.score*100,FCP:r.audits['first-contentful-paint'].displayValue,LCP:r.audits['largest-contentful-paint'].displayValue,CLS:r.audits['cumulative-layout-shift'].displayValue,TBT:r.audits['total-blocking-time'].displayValue,SpeedIndex:r.audits['speed-index'].displayValue};
+            console.log(JSON.stringify(metrics));
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,JSON.stringify(metrics)+'\n\n');
+          }
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-verification
+          path: verification/
