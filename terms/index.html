@@ -1448,6 +1448,17 @@ main a{text-decoration:underline;text-underline-offset:4px}main .toc a{text-deco
 @media(max-width:760px){.policy-section{scroll-margin-top:105px}}
 @media(max-width:760px){body{padding-top:72px}.policy-hero{padding:28px 20px 30px}.eyebrow{margin-bottom:16px;font-size:11px}.policy-hero h1{font-size:clamp(26px,7vw,38px);letter-spacing:.035em}main{padding:18px 20px 28px;font-size:15px}.toc{padding:20px}.toc ol{grid-template-columns:1fr}.policy-section{padding:26px 0 18px}.info{padding:20px}}
 @media print{body{padding:0;background:white;color:black}.site-header,.site-footer,.policy-hero,.toc,.contact-dialog{display:none}main{max-width:none;padding:0}.policy-section h2{break-after:avoid}}
+
+/* iOS policy pages: use document coordinates, not fixed viewport coordinates,
+   for native text editing in the top layer. Keep the native modal/backdrop. */
+.contact-dialog[open].policy-document-position {
+  position:absolute;
+  top:var(--policy-dialog-document-top,14px);
+  bottom:auto;
+  left:0;
+  right:0;
+  margin:0 auto;
+}
 </style><script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script></head><body><header class="site-header" id="top">
     <div class="header-inner">
       <a class="brand-slot" href="/#home" aria-label="Xenolith トップへ戻る">
@@ -1719,7 +1730,7 @@ main a{text-decoration:underline;text-underline-offset:4px}main .toc a{text-deco
       <a href="/terms/index.html">サイトポリシー</a>
     </nav>
     <a class="footer-top" href="#top"><span>BACK TO TOP</span><span aria-hidden="true">↑</span></a>
-  </footer><dialog class="contact-dialog" id="contact-dialog" tabindex="-1" autofocus>
+  </footer><dialog class="contact-dialog" data-policy-document-position id="contact-dialog" tabindex="-1" autofocus>
     <button class="dialog-close" type="button" aria-label="閉じる">×</button>
     <p class="section-label">CONTACT</p>
     <h2>お問い合わせ</h2>
@@ -1789,4 +1800,4 @@ let busy=false;
 nav.querySelectorAll('a').forEach(a=>a.addEventListener('click',e=>{if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();if(busy)return;busy=true;a.classList.add('nav-line-in');setTimeout(()=>{window.location.assign(a.href)},reduced?0:260)}));
 window.addEventListener('pageshow',()=>{busy=false;close();nav.querySelectorAll('a').forEach(a=>a.classList.remove('nav-line-in'))});
 document.getElementById('year').textContent=new Date().getFullYear();
-})();</script><script src="/assets/contact-modal.js" defer></script><script src="/assets/footer-navigation.js?v=3" defer></script></body></html>
+})();</script><script src="/assets/contact-modal.js?v=caret2" defer></script><script src="/assets/footer-navigation.js?v=3" defer></script></body></html>
