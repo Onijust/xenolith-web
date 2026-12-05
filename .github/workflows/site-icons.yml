@@ -26,8 +26,11 @@ jobs:
           assert bbox
           logo=logo.crop(bbox)
           # Entire visible logo fits within the central maskable circle.
-          factor=(N*.76)/math.hypot(*logo.size)
+          factor=(N*.798)/math.hypot(*logo.size)  # 5% larger than previous .76
           size=tuple(max(1,round(v*factor)) for v in logo.size)
+          if math.hypot(*size)>N*.8:
+              size=tuple(max(1,math.floor(v*factor)) for v in logo.size)
+          assert math.hypot(*size)<=N*.8, 'Logo exceeds maskable safe circle'
           logo=logo.resize(size,Image.Resampling.LANCZOS)
           base=Image.new('RGBA',(N,N))
           pixels=base.load()
