@@ -1,0 +1,107 @@
+name: Convert Xenolith logo and verify production
+on:
+  push:
+    paths:
+      - '.github/workflows/logo-webp.yml'
+permissions:
+  contents: write
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Install Pillow
+        run: python -m pip install Pillow
+      - name: Convert and verify exact RGBA pixels
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import io
+          p=Path('assets/logo.png')
+          w=Path('assets/logo.webp')
+          assert not w.exists()
+          source=Image.open(p)
+          assert not getattr(source,'is_animated',False)
+          rgba=source.convert('RGBA')
+          buf=io.BytesIO()
+          opts={'lossless':True,'quality':100,'method':6,'exact':True}
+          if source.info.get('icc_profile'): opts['icc_profile']=source.info['icc_profile']
+          rgba.save(buf,format='WEBP',**opts)
+          data=buf.getvalue()
+          decoded=Image.open(io.BytesIO(data)).convert('RGBA')
+          assert decoded.size==rgba.size and decoded.tobytes()==rgba.tobytes(), 'RGBA pixel mismatch'
+          assert len(data)<p.stat().st_size, 'No size reduction'
+          html=Path('index.html')
+          raw=html.read_bytes()
+          old=b'src="/assets/logo.png"'
+          assert raw.count(old)==1, 'Unexpected logo reference count'
+          w.write_bytes(data)
+          html.write_bytes(raw.replace(old,b'src="/assets/logo.webp"'))
+          print(f'Logo {rgba.size}: {p.stat().st_size} -> {len(data)} bytes, exact RGBA match')
+          import os
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(f'Logo {rgba.size}: {p.stat().st_size} -> {len(data)} bytes, exact RGBA match. Original PNG retained.\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add assets/logo.webp index.html
+          git commit -m "Use pixel-identical lossless WebP for Xenolith logo"
+          git push origin HEAD:main
+          git rev-parse HEAD
+      - name: Verify production logo and HTML
+        run: |
+          python - <<'PY'
+          import urllib.request, pathlib, time, hashlib
+          data=pathlib.Path('assets/logo.webp').read_bytes()
+          png=pathlib.Path('assets/logo.png').read_bytes()
+          tag=hashlib.sha256(data).hexdigest()[:16]
+          def get(path):
+              req=urllib.request.Request('https://xenolith.jp/'+path+'?verify='+tag,headers={'User-Agent':'Mozilla/5.0','Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req,timeout=15) as r: return r.read()
+          for attempt in range(24):
+              try:
+                  if get('assets/logo.webp')==data and get('assets/logo.png')==png and b'src="/assets/logo.webp"' in get(''):
+                      print('Production WebP, retained PNG, and HTML verified')
+                      break
+              except Exception as e: print(e)
+              time.sleep(15)
+          else: raise SystemExit('Production verification failed')
+          PY
+      - name: Install browser
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Verify desktop and mobile logo
+        run: |
+          mkdir -p verification
+          node --input-type=module <<'JS'
+          import {chromium,devices} from 'playwright';
+          import fs from 'node:fs';
+          const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+          const results=[];
+          for(const [name,options] of [['desktop',{viewport:{width:1440,height:900}}],['mobile',devices['iPhone 13']]]){
+            const page=await browser.newPage(options);
+            const errors=[];
+            page.on('pageerror',e=>errors.push(e.message));
+            const response=await page.goto('https://xenolith.jp/?logo-verification=webp',{waitUntil:'networkidle',timeout:60000});
+            const logo=page.locator('img.brand-logo');
+            await logo.evaluate(img=>img.decode());
+            const details=await logo.evaluate(img=>({src:img.currentSrc,naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,visible:img.getBoundingClientRect().width>0&&img.getBoundingClientRect().height>0}));
+            const layout=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth}));
+            await page.screenshot({path:'verification/'+name+'.png',fullPage:true});
+            results.push({name,status:response.status(),errors,...details,...layout});
+            await page.close();
+          }
+          await browser.close();
+          fs.writeFileSync('verification/results.json',JSON.stringify(results,null,2));
+          console.log(JSON.stringify(results));
+          if(results.some(r=>r.status!==200||r.errors.length||!r.visible||!r.naturalWidth||!r.src.endsWith('/assets/logo.webp')||r.scrollWidth>r.width+1))process.exitCode=1;
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logo-production-verification
+          path: verification/
