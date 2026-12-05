@@ -1,0 +1,71 @@
+name: Generate Xenolith website icons
+on:
+  push:
+    paths:
+      - '.github/workflows/site-icons.yml'
+      - 'assets/logo.webp'
+permissions:
+  contents: write
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: python -m pip install Pillow
+      - name: Compose original logo with policy gradient and generate icons
+        run: |
+          python - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          import math, json, re
+          N=512
+          logo=Image.open('assets/logo.webp').convert('RGBA')
+          bbox=logo.getchannel('A').getbbox()
+          assert bbox
+          logo=logo.crop(bbox)
+          # Entire visible logo fits within the central maskable circle.
+          factor=(N*.76)/math.hypot(*logo.size)
+          size=tuple(max(1,round(v*factor)) for v in logo.size)
+          logo=logo.resize(size,Image.Resampling.LANCZOS)
+          base=Image.new('RGBA',(N,N))
+          pixels=base.load()
+          for y in range(N):
+              for x in range(N):
+                  t=max(0,min(1,(x*.94+y*.342)/(N*(.94+.342))))
+                  rgb=[round(a+(b-a)*t) for a,b in zip((16,26,34),(24,40,51))]
+                  d=math.hypot((x-N*.78)/(N*.95),(y-N*.12)/(N*.9))
+                  a=max(0,1-d/.6)
+                  pixels[x,y]=tuple(round(c*(1-a)+v*a) for c,v in zip(rgb,(48,68,81)))+(255,)
+          base.alpha_composite(logo,((N-size[0])//2,(N-size[1])//2))
+          base=base.convert('RGB')
+          for name,n in [('icon-512.png',512),('icon-192.png',192),('apple-touch-icon.png',180),('favicon.png',96)]:
+              base.resize((n,n),Image.Resampling.LANCZOS).save(name,optimize=True)
+              assert Image.open(name).size==(n,n)
+          base.save('favicon.ico',sizes=[(16,16),(32,32),(48,48)])
+          assert Image.open('favicon.ico').ico.sizes()=={(16,16),(32,32),(48,48)}
+          manifest={'name':'Xenolith','short_name':'Xenolith','start_url':'/','scope':'/','display':'browser','background_color':'#101a22','theme_color':'#101a22','icons':[{'src':f'/icon-{n}.png','sizes':f'{n}x{n}','type':'image/png','purpose':'any maskable'} for n in (192,512)]}
+          Path('site.webmanifest').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
+          links='''<!-- Xenolith website icons -->
+          <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+          <link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
+          <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+          <link rel="manifest" href="/site.webmanifest">
+          '''
+          for name in ('index.html','privacy-policy/index.html','terms/index.html'):
+              p=Path(name)
+              s=p.read_text()
+              s=re.sub(r'<!-- Xenolith website icons -->[\s\S]*?<link rel="manifest" href="/site.webmanifest">\s*','',s)
+              assert s.count('</head>')==1
+              p.write_text(s.replace('</head>',links+'</head>'))
+          print('Logo alpha bounds:',bbox,'scaled:',size,'safe circle diameter:',N*.8)
+          PY
+      - name: Publish generated assets and HTML
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add favicon.ico favicon.png apple-touch-icon.png icon-192.png icon-512.png site.webmanifest index.html privacy-policy/index.html terms/index.html
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Publish Xenolith shared website icons"
+          git push origin HEAD:main
