@@ -1,0 +1,63 @@
+name: WebP optimization preview
+on:
+  push:
+    paths:
+      - '.github/workflows/webp-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install image tools
+        run: python -m pip install Pillow numpy scikit-image
+      - name: Create and compare candidates
+        run: |
+          python - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          import numpy as np
+          from skimage.metrics import structural_similarity
+          import io, shutil
+          out=Path('webp-preview')
+          out.mkdir()
+          targets={'projects.webp':200000,'hero-desktop.webp':220000,'hero-mobile.webp':150000,'contact.webp':120000,'works.webp':100000,'about.webp':80000}
+          lines=['| Image | Original bytes | Candidate bytes | Quality | SSIM |','|---|---:|---:|---:|---:|']
+          for name,target in targets.items():
+              p=Path('assets')/name
+              im=Image.open(p)
+              if getattr(im,'is_animated',False):
+                  raise ValueError('Animated image: '+name)
+              original=im.convert('RGBA')
+              a=np.asarray(original)
+              candidates=[]
+              for q in (90,85,80,75,70,65,60):
+                  buf=io.BytesIO()
+                  im.save(buf,format='WEBP',quality=q,method=6,alpha_quality=100,icc_profile=im.info.get('icc_profile'))
+                  data=buf.getvalue()
+                  b=np.asarray(Image.open(io.BytesIO(data)).convert('RGBA'))
+                  if not np.array_equal(a[:,:,3],b[:,:,3]): continue
+                  score=structural_similarity(a[:,:,:3],b[:,:,:3],channel_axis=2,data_range=255)
+                  if score>=0.97 and len(data)<p.stat().st_size:
+                      candidates.append((q,score,data))
+              if candidates:
+                  q,s,data=next((c for c in candidates if len(c[2])<=target),min(candidates,key=lambda c:len(c[2])))
+              else:
+                  q,s,data='original',1.0,p.read_bytes()
+              (out/'optimized').mkdir(exist_ok=True)
+              (out/'original').mkdir(exist_ok=True)
+              (out/'optimized'/name).write_bytes(data)
+              shutil.copy2(p,out/'original'/name)
+              lines.append(f'| {name} | {p.stat().st_size} | {len(data)} | {q} | {s:.5f} |')
+          report='\n'.join(lines)+'\n'
+          (out/'report.md').write_text(report)
+          print(report)
+          import os
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(report)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webp-optimization-preview
+          path: webp-preview/
