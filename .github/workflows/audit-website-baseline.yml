@@ -1,0 +1,91 @@
+name: Xenolith baseline audit (no deploy)
+on:
+  push:
+    branches: ['optimization/performance-seo-20261205']
+    paths: ['.github/workflows/audit-website-baseline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/optimization/performance-seo-20261205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pip install playwright pillow
+      - run: python -m playwright install --with-deps chromium
+      - name: Inspect actual public routes and SEO response headers
+        run: |
+          mkdir -p /tmp/xeno-audit
+          for path in / /robots.txt /sitemap.xml /index.external.html /privacy-policy/ /terms/ /tabimaru/; do
+            echo "PUBLIC_ROUTE $path"
+            curl -sS -L --max-time 15 --compressed -D /tmp/xeno-audit/headers -o /tmp/xeno-audit/body -w 'status=%{http_code} final=%{url_effective} bytes=%{size_download} time=%{time_total}\n' "https://xenolith.jp${path}" || true
+            grep -iE '^(HTTP/|content-type:|cache-control:|content-encoding:|x-robots-tag:|location:|cf-cache-status:)' /tmp/xeno-audit/headers || true
+            if [ "$path" = /robots.txt ] || [ "$path" = /sitemap.xml ]; then head -c 3000 /tmp/xeno-audit/body || true; echo; fi
+          done
+          rm -f /tmp/xeno-audit/headers /tmp/xeno-audit/body
+      - name: Inventory and decode embedded assets
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          from io import BytesIO
+          import re,base64,json,hashlib
+          rows=[]
+          for path in [Path('index.html'),Path('index.external.html')]:
+              source=path.read_text()
+              for n,m in enumerate(re.finditer(r'data:image/([\w.+-]+);base64,([A-Za-z0-9+/=]+)',source),1):
+                  data=base64.b64decode(m[2],validate=True)
+                  with Image.open(BytesIO(data)) as im:
+                      im.load()
+                      row=dict(file=str(path),image=n,format=im.format,width=im.width,height=im.height,bytes=len(data),sha256=hashlib.sha256(data).hexdigest(),context=source[max(0,m.start()-70):m.start()].split('base64,')[-1][-70:])
+                  rows.append(row)
+                  print('ASSET',json.dumps(row,ensure_ascii=False),flush=True)
+          Path('/tmp/xeno-audit/assets.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - name: Measure local baseline and capture visual references
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 >/tmp/xeno-audit/server.log 2>&1 &
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import json,statistics
+          out=Path('/tmp/xeno-audit')
+          rows=[]
+          with sync_playwright() as p:
+              browser=p.chromium.launch()
+              for w,h,dpr in [(390,844,3),(768,1024,1),(1440,900,1)]:
+                  trials=[]
+                  for t in range(3):
+                      ctx=browser.new_context(viewport={'width':w,'height':h},device_scale_factor=dpr,reduced_motion='reduce')
+                      page=ctx.new_page()
+                      errors=[]
+                      page.on('pageerror',lambda e:errors.append(str(e)))
+                      page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('http://127.0.0.1:8765/','data:','blob:')) else r.abort())
+                      cdp=ctx.new_cdp_session(page)
+                      cdp.send('Network.enable')
+                      cdp.send('Network.emulateNetworkConditions',dict(offline=False,latency=40,downloadThroughput=1250000,uploadThroughput=625000))
+                      page.add_init_script("""window.__perf={lcp:0,cls:0};try{new PerformanceObserver(l=>{for(const e of l.getEntries())window.__perf.lcp=e.startTime}).observe({type:'largest-contentful-paint',buffered:true});new PerformanceObserver(l=>{for(const e of l.getEntries())if(!e.hadRecentInput)window.__perf.cls+=e.value}).observe({type:'layout-shift',buffered:true})}catch(e){}""")
+                      page.goto('http://127.0.0.1:8765/',wait_until='load',timeout=45000)
+                      page.wait_for_timeout(700)
+                      row=page.evaluate("""()=>{let n=performance.getEntriesByType('navigation')[0];return {html_bytes:n.transferSize,load_ms:n.loadEventEnd,lcp_ms:window.__perf.lcp,cls:window.__perf.cls,overflow:Math.max(0,document.documentElement.scrollWidth-document.documentElement.clientWidth),title:document.title,headings:[...document.querySelectorAll('h1,h2')].map(e=>e.textContent.trim())}}""")
+                      row['errors']=errors
+                      trials.append(row)
+                      if t==2:
+                          cdp.send('Network.emulateNetworkConditions',dict(offline=False,latency=0,downloadThroughput=-1,uploadThroughput=-1))
+                          page.screenshot(path=str(out/f'home-{w}.png'),animations='disabled',scale='css')
+                          page.evaluate("""async()=>{for(let y=0;y<document.documentElement.scrollHeight;y+=400){scrollTo(0,y);await new Promise(r=>setTimeout(r,100))}scrollTo(0,0)}""")
+                          page.screenshot(path=str(out/f'full-{w}.png'),animations='disabled',full_page=True,scale='css')
+                      ctx.close()
+                  data=dict(width=w,median={k:statistics.median(x[k] for x in trials) for k in ['html_bytes','load_ms','lcp_ms','cls','overflow']},trials=trials)
+                  rows.append(data)
+                  print('BASELINE',json.dumps(data,ensure_ascii=False),flush=True)
+              browser.close()
+          (out/'baseline.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xenolith-baseline
+          path: /tmp/xeno-audit/
