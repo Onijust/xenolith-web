@@ -303,6 +303,16 @@
       // could paint from the default viewport-center origin.
       dialog.classList.remove('is-open', 'is-closing');
       dialog.classList.add('is-preparing');
+      // iOS WebKit can misplace native carets in fixed top-layer dialogs
+      // when the underlying document has a large scroll offset (bug 300952).
+      // Opt in only on policy pages; preserve the homepage/desktop behavior.
+      if (dialog.hasAttribute('data-policy-document-position') &&
+          (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+           (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))) {
+        const pageTop = window.visualViewport?.pageTop ?? window.scrollY;
+        dialog.style.setProperty('--policy-dialog-document-top', `${Math.max(0, pageTop) + 14}px`);
+        dialog.classList.add('policy-document-position');
+      }
       dialog.showModal();
       setDialogOriginFromButton(originRect);
       void dialog.offsetWidth; // commit the correct closed transform as frame 0
@@ -332,6 +342,8 @@
     const finish = () => {
       dialog.classList.remove('is-closing');
       dialog.close();
+      dialog.classList.remove('policy-document-position');
+      dialog.style.removeProperty('--policy-dialog-document-top');
       contactReview?.classList.remove('is-activating', 'is-busy');
       contactSend?.classList.remove('is-activating', 'is-busy');
     contactBack?.classList.remove('is-activating', 'is-busy');
